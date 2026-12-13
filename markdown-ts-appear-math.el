@@ -12,7 +12,6 @@
 (require 'seq)
 (require 'cl-lib)
 
-(declare-function lm-package-version "lisp-mnt" (&optional file))
 (declare-function latex-to-svg-for-markdown-mode "latex-to-svg-for-markdown")
 (declare-function latex-to-svg-frontend-span-at "latex-to-svg-frontend")
 (declare-function latex-to-svg-frontend-spans "latex-to-svg-frontend")
@@ -62,6 +61,7 @@ while the old library is still loaded.  Return nil if its source is unavailable.
               (source (cond ((file-readable-p source) source)
                             ((file-readable-p (concat source ".gz")) (concat source ".gz")))))
     (require 'lisp-mnt)
+    (declare-function lm-package-version "lisp-mnt" (&optional file))
     (with-temp-buffer
       (insert-file-contents source nil 0 4096)
       (lm-package-version))))
