@@ -576,9 +576,9 @@
 
 (ert-deftest markdown-ts-appear-test-replaced-text-is-not-revealed ()
   "Text that replaces the whole buffer from Lisp is rendered."
-  (let ((content "Text\n\n```c\nint x;\n```"))
+  (let ((content "Text\n\n```c\nint x;\n```\n"))
     (markdown-ts-appear-test--with-buffer content
-      (goto-char (point-max))
+      (goto-char (1- (point-max)))
       (markdown-ts-appear--update)
       (should markdown-ts-appear--region)
       ;; No command runs, so nothing calls `markdown-ts-appear--update'.
@@ -592,7 +592,7 @@
       (search-forward "```")
       (should (equal (get-text-property (match-beginning 0) 'display) "╰─"))
       ;; The next command reveals the element at point again.
-      (goto-char (point-max))
+      (goto-char (1- (point-max)))
       (markdown-ts-appear--update)
       (font-lock-ensure)
       (should markdown-ts-appear--region)
