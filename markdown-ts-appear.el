@@ -1240,6 +1240,45 @@ Fenced code owns its continuation-prefix rendering."
              beg (1+ beg) markdown-ts-appear-block-quote-marker
              'markdown-ts-appear-block-quote-marker)))))))
 
+;; `:extend' takes effect on a newline, which the last line can lack.
+(defun markdown-ts-appear--fence-fills ()
+  "Return the overlays that fill the last line after a code fence."
+  (without-restriction
+    (seq-filter (lambda (overlay)
+                  (overlay-get overlay 'markdown-ts-appear--fence-fill))
+                (overlays-in (max (point-min) (1- (point-max))) (point-max)))))
+
+(defun markdown-ts-appear--update-fence-fills ()
+  "Show the fill of the last line unless that line is folded."
+  (dolist (overlay (markdown-ts-appear--fence-fills))
+    (overlay-put overlay 'after-string
+                 (unless (outline-invisible-p (overlay-start overlay))
+                   (overlay-get overlay 'markdown-ts-appear--fence-fill)))))
+
+(defun markdown-ts-appear--fill-last-line (face)
+  "Extend the background of FACE from the end of the buffer to the window edge."
+  (mapc #'delete-overlay (markdown-ts-appear--fence-fills))
+  (let ((overlay (make-overlay (1- (point-max)) (point-max) nil t nil)))
+    ;; The `cursor' property keeps the cursor next to the fence.
+    (overlay-put overlay 'markdown-ts-appear--fence-fill
+                 (propertize " " 'face face 'cursor t
+                             'display '(space :align-to right)))
+    (overlay-put overlay 'evaporate t)
+    (markdown-ts-appear--update-fence-fills)))
+
+(defun markdown-ts-appear--line-move-visual (function &rest args)
+  "Call FUNCTION with ARGS, ignoring the fill at point for the goal column.
+Emacs reports the end of the buffer to be after the fill."
+  (if-let* (((eobp))
+            ((markdown-ts-appear--active-p))
+            (fills (markdown-ts-appear--fence-fills)))
+      (unwind-protect
+          (progn
+            (dolist (overlay fills) (overlay-put overlay 'after-string nil))
+            (apply function args))
+        (markdown-ts-appear--update-fence-fills))
+    (apply function args)))
+
 (defun markdown-ts-appear--fontify-delimiter
     (function node override start limit &rest rest)
   "Call FUNCTION for NODE, rendering structural delimiters."
@@ -1265,7 +1304,9 @@ Fenced code owns its continuation-prefix rendering."
             (let ((beg (max start (line-beginning-position)))
                   (end (min limit (point-max) (1+ (line-end-position)))))
               (when (< beg end)
-                (add-face-text-property beg end face t)))))
+                (add-face-text-property beg end face t)
+                (when (= (line-end-position) (point-max) end)
+                  (markdown-ts-appear--fill-last-line face))))))
         (markdown-ts-appear--fontify-fence node visible-p start limit)))))
 
 (defun markdown-ts-appear--fontify-block-quote
@@ -1560,11 +1601,12 @@ delete views whose window is no longer listed.  A nil window means all windows."
     views))
 
 (defun markdown-ts-appear--delete-rendering-overlays (&optional beg end)
-  "Delete package icon overlays between BEG and END, or throughout the buffer."
+  "Delete icon and fence overlays between BEG and END, or throughout the buffer."
   (without-restriction
     (dolist (overlay (overlays-in (or beg (point-min)) (or end (point-max))))
       (when (or (overlay-get overlay 'markdown-ts-appear--image-label)
-                (overlay-get overlay 'markdown-ts-appear--link-icon))
+                (overlay-get overlay 'markdown-ts-appear--link-icon)
+                (overlay-get overlay 'markdown-ts-appear--fence-fill))
         (delete-overlay overlay)))))
 
 (defun markdown-ts-appear--invalidate (beg end)
@@ -1605,6 +1647,7 @@ delete views whose window is no longer listed.  A nil window means all windows."
   (add-hook 'after-change-functions #'markdown-ts-appear--after-change t t)
   (treesit-parser-add-notifier
    treesit-primary-parser #'markdown-ts-appear--structure-notifier)
+  (markdown-ts-appear--add-outline-hook #'markdown-ts-appear--update-fence-fills)
   (add-hook 'change-major-mode-hook
             #'markdown-ts-appear--buffer-teardown nil t)
   (add-hook 'kill-buffer-hook
@@ -1622,6 +1665,7 @@ delete views whose window is no longer listed.  A nil window means all windows."
              (eq (treesit-parser-buffer treesit-primary-parser) (current-buffer)))
     (treesit-parser-remove-notifier
      treesit-primary-parser #'markdown-ts-appear--structure-notifier))
+  (markdown-ts-appear--remove-outline-hook #'markdown-ts-appear--update-fence-fills)
   (remove-hook 'change-major-mode-hook
                #'markdown-ts-appear--buffer-teardown t)
   (remove-hook 'kill-buffer-hook

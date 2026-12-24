@@ -1367,6 +1367,80 @@
     (should-not (text-property-not-all (point-min) (point-max) 'line-prefix nil))
     (should-not (text-property-not-all (point-min) (point-max) 'wrap-prefix nil))))
 
+(defun markdown-ts-appear-test--last-fence-recognized-p ()
+  "Return non-nil if the grammar closes a fence that ends the buffer."
+  (and (treesit-ready-p '(markdown markdown-inline))
+       (with-temp-buffer
+         (insert "```\nx\n```")
+         (length= (treesit-query-capture
+                   (treesit-parser-create 'markdown)
+                   '((fenced_code_block_delimiter) @fence))
+                  2))))
+
+(ert-deftest markdown-ts-appear-test-last-fence-fill ()
+  "A fence on a last line without a newline fills the line."
+  (skip-unless (markdown-ts-appear-test--last-fence-recognized-p))
+  (cl-flet ((fill ()
+              (mapcar (lambda (overlay) (overlay-get overlay 'after-string))
+                      (markdown-ts-appear--fence-fills))))
+    (markdown-ts-appear-test--with-buffer "# H\n\n```c\nint x;\n```"
+      (let ((shown (fill)))
+        (should (length= shown 1))
+        (should (equal (get-text-property 0 'display (car shown))
+                       '(space :align-to right)))
+        (should (eq (get-text-property 0 'face (car shown))
+                    'markdown-ts-code-block-markup-hidden)))
+      (font-lock-flush) (font-lock-ensure)
+      (should (length= (fill) 1))
+      ;; A folded line shows no fill.
+      (outline-minor-mode 1)
+      (goto-char (point-min))
+      (outline-hide-subtree)
+      (should (equal (fill) '(nil)))
+      (outline-show-all)
+      (should (stringp (car (fill))))
+      ;; The end of a narrowed buffer is not the end of the text.
+      (goto-char (point-max))
+      (insert "\n")
+      (font-lock-ensure)
+      (should-not (fill))
+      (narrow-to-region (point-min) (1- (point-max)))
+      (font-lock-flush) (font-lock-ensure)
+      (widen)
+      (should-not (seq-some (lambda (overlay)
+                              (overlay-get overlay 'markdown-ts-appear--fence-fill))
+                            (overlays-in (point-min) (point-max))))
+      (delete-region (1- (point-max)) (point-max))
+      (font-lock-ensure)
+      (should (length= (fill) 1))
+      (markdown-ts-appear-mode -1)
+      (should-not (fill)))))
+
+(ert-deftest markdown-ts-appear-test-gui-last-fence-motion ()
+  "The fill reaches the window edge without moving the cursor or goal column."
+  (skip-unless (display-graphic-p))
+  (skip-unless (markdown-ts-appear-test--last-fence-recognized-p))
+  (save-window-excursion
+    (dolist (truncate '(nil t))
+      (markdown-ts-appear-test--with-buffer "```c\nint xyzzy = 1;\n```"
+        (switch-to-buffer (current-buffer))
+        (setq truncate-lines truncate)
+        (goto-char (point-max))
+        (markdown-ts-appear--update)
+        (redisplay t)
+        (let ((cursor (window-cursor-info)))
+          (should (= (aref cursor 1) (* 3 (window-font-width))))
+          (should (zerop (window-hscroll)))
+          (should (posn-string (posn-at-x-y (- (window-body-width nil t) 3)
+                                            (+ (aref cursor 2) 2)))))
+        (should (= (count-screen-lines) 3))
+        (let ((line-move-visual t) (last-command nil) (temporary-goal-column 0))
+          (line-move -1))
+        (should (= (line-number-at-pos) 2))
+        (should (< (current-column) 4))
+        (should (stringp (overlay-get (car (markdown-ts-appear--fence-fills))
+                                      'after-string)))))))
+
 (ert-deftest markdown-ts-appear-test-gui-indented-fence-alignment ()
   (skip-unless (display-graphic-p))
   (save-window-excursion
