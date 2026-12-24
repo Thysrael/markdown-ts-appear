@@ -1576,8 +1576,16 @@ delete views whose window is no longer listed.  A nil window means all windows."
     (markdown-ts-appear--remove-markup-invisibility beg end))
   (font-lock-flush beg end))
 
-(defun markdown-ts-appear--after-change (beg end _old-length)
-  "Invalidate the outermost block around an edit between BEG and END."
+(defun markdown-ts-appear--after-change (beg end old-length)
+  "Invalidate the outermost block around an edit between BEG and END.
+Forget the revealed region when deleting OLD-LENGTH characters empties it."
+  ;; The end marker advances on insertion, so an empty region would grow over
+  ;; any text inserted there, e.g. by `erase-buffer' and `insert' from Lisp,
+  ;; which run no `post-command-hook' to correct it.
+  (when-let* (((> old-length 0))
+              (region markdown-ts-appear--region)
+              ((= (car region) (cdr region))))
+    (markdown-ts-appear--restore t))
   (without-restriction
     (let ((node (treesit-node-at beg 'markdown))
           block)
