@@ -574,6 +574,30 @@
     (should (memq #'markdown-ts-appear--update post-command-hook))
     (should markdown-ts-appear--region)))
 
+(ert-deftest markdown-ts-appear-test-replaced-text-is-not-revealed ()
+  "Text that replaces the whole buffer from Lisp is rendered."
+  (let ((content "Text\n\n```c\nint x;\n```"))
+    (markdown-ts-appear-test--with-buffer content
+      (goto-char (point-max))
+      (markdown-ts-appear--update)
+      (should markdown-ts-appear--region)
+      ;; No command runs, so nothing calls `markdown-ts-appear--update'.
+      (erase-buffer)
+      (should-not markdown-ts-appear--region)
+      (insert content)
+      (font-lock-ensure)
+      (goto-char (point-min))
+      (search-forward "```")
+      (should (equal (get-text-property (match-beginning 0) 'display) "╭─ c "))
+      (search-forward "```")
+      (should (equal (get-text-property (match-beginning 0) 'display) "╰─"))
+      ;; The next command reveals the element at point again.
+      (goto-char (point-max))
+      (markdown-ts-appear--update)
+      (font-lock-ensure)
+      (should markdown-ts-appear--region)
+      (should-not (get-text-property (match-beginning 0) 'display)))))
+
 (ert-deftest markdown-ts-appear-test-manual-start-evil-state-transitions ()
   (skip-unless (require 'evil nil t))
   (let ((markdown-ts-appear-auto-start nil)
