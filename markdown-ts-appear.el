@@ -1240,6 +1240,52 @@ Fenced code owns its continuation-prefix rendering."
              beg (1+ beg) markdown-ts-appear-block-quote-marker
              'markdown-ts-appear-block-quote-marker)))))))
 
+;; `:extend' takes effect on a newline, which the last line can lack.
+(defun markdown-ts-appear--fence-fills ()
+  "Return the overlays that fill the last line after a code fence."
+  (without-restriction
+    (seq-filter (lambda (overlay)
+                  (overlay-get overlay 'markdown-ts-appear--fence-fill))
+                (overlays-in (max (point-min) (1- (point-max))) (point-max)))))
+
+;; Emacs reports the end of the buffer to be after the fill, so the fill is
+;; hidden while point is there.  Fontification moves point; redisplay does not,
+;; so the display property checks it.
+(defconst markdown-ts-appear--fence-fill-display
+  '((when (not (eobp)) space :align-to right)
+    (when (eobp) . ""))
+  "Display property of the fill after a code fence.")
+
+(defun markdown-ts-appear--update-fence-fills ()
+  "Redraw the fill of the last line, or hide it if that line is folded."
+  (dolist (overlay (markdown-ts-appear--fence-fills))
+    (overlay-put overlay 'after-string
+                 (unless (outline-invisible-p (overlay-start overlay))
+                   ;; Only a new string makes redisplay draw the line again.
+                   (copy-sequence
+                    (overlay-get overlay 'markdown-ts-appear--fence-fill))))))
+
+(defun markdown-ts-appear--fence-fill-post-command ()
+  "Redraw the fill when point reaches or leaves the end of the buffer.
+Remove this function from `post-command-hook' when there is no fill."
+  (if-let* ((overlay (car (markdown-ts-appear--fence-fills))))
+      (let ((position (if (eobp) 'end 'before)))
+        (unless (eq position (overlay-get overlay 'markdown-ts-appear--fence-fill-point))
+          (overlay-put overlay 'markdown-ts-appear--fence-fill-point position)
+          (markdown-ts-appear--update-fence-fills)))
+    (remove-hook 'post-command-hook #'markdown-ts-appear--fence-fill-post-command t)))
+
+(defun markdown-ts-appear--fill-last-line (face)
+  "Extend the background of FACE from the end of the buffer to the window edge."
+  (mapc #'delete-overlay (markdown-ts-appear--fence-fills))
+  (let ((overlay (make-overlay (1- (point-max)) (point-max) nil t nil)))
+    (overlay-put overlay 'markdown-ts-appear--fence-fill
+                 (propertize " " 'face face
+                             'display markdown-ts-appear--fence-fill-display))
+    (overlay-put overlay 'evaporate t)
+    (markdown-ts-appear--update-fence-fills)
+    (add-hook 'post-command-hook #'markdown-ts-appear--fence-fill-post-command nil t)))
+
 (defun markdown-ts-appear--fontify-delimiter
     (function node override start limit &rest rest)
   "Call FUNCTION for NODE, rendering structural delimiters."
@@ -1265,7 +1311,9 @@ Fenced code owns its continuation-prefix rendering."
             (let ((beg (max start (line-beginning-position)))
                   (end (min limit (point-max) (1+ (line-end-position)))))
               (when (< beg end)
-                (add-face-text-property beg end face t)))))
+                (add-face-text-property beg end face t)
+                (when (= (line-end-position) (point-max) end)
+                  (markdown-ts-appear--fill-last-line face))))))
         (markdown-ts-appear--fontify-fence node visible-p start limit)))))
 
 (defun markdown-ts-appear--fontify-block-quote
@@ -1560,11 +1608,12 @@ delete views whose window is no longer listed.  A nil window means all windows."
     views))
 
 (defun markdown-ts-appear--delete-rendering-overlays (&optional beg end)
-  "Delete package icon overlays between BEG and END, or throughout the buffer."
+  "Delete icon and fence overlays between BEG and END, or throughout the buffer."
   (without-restriction
     (dolist (overlay (overlays-in (or beg (point-min)) (or end (point-max))))
       (when (or (overlay-get overlay 'markdown-ts-appear--image-label)
-                (overlay-get overlay 'markdown-ts-appear--link-icon))
+                (overlay-get overlay 'markdown-ts-appear--link-icon)
+                (overlay-get overlay 'markdown-ts-appear--fence-fill))
         (delete-overlay overlay)))))
 
 (defun markdown-ts-appear--invalidate (beg end)
@@ -1613,6 +1662,7 @@ Forget the revealed region when deleting OLD-LENGTH characters empties it."
   (add-hook 'after-change-functions #'markdown-ts-appear--after-change t t)
   (treesit-parser-add-notifier
    treesit-primary-parser #'markdown-ts-appear--structure-notifier)
+  (markdown-ts-appear--add-outline-hook #'markdown-ts-appear--update-fence-fills)
   (add-hook 'change-major-mode-hook
             #'markdown-ts-appear--buffer-teardown nil t)
   (add-hook 'kill-buffer-hook
@@ -1630,6 +1680,8 @@ Forget the revealed region when deleting OLD-LENGTH characters empties it."
              (eq (treesit-parser-buffer treesit-primary-parser) (current-buffer)))
     (treesit-parser-remove-notifier
      treesit-primary-parser #'markdown-ts-appear--structure-notifier))
+  (markdown-ts-appear--remove-outline-hook #'markdown-ts-appear--update-fence-fills)
+  (remove-hook 'post-command-hook #'markdown-ts-appear--fence-fill-post-command t)
   (remove-hook 'change-major-mode-hook
                #'markdown-ts-appear--buffer-teardown t)
   (remove-hook 'kill-buffer-hook
