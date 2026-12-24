@@ -167,12 +167,12 @@ jobs:
           python3 -B -m unittest discover -s test -p 'test_*.py'
           python3 test/table-redisplay.py
 
-      - name: Check graphical table line heights
+      - name: Check graphical table line heights and last fence motion
         if: matrix.svg
         timeout-minutes: 3
         env:
           MARKDOWN_TS_APPEAR_REQUIRE_GRAMMARS: "1"
-          MARKDOWN_TS_APPEAR_TEST_SELECTOR: "table-test-gui-"
+          MARKDOWN_TS_APPEAR_TEST_SELECTOR: 'table-test-gui-\|test-gui-last-fence-motion'
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth fonts-dejavu-core

@@ -1248,36 +1248,43 @@ Fenced code owns its continuation-prefix rendering."
                   (overlay-get overlay 'markdown-ts-appear--fence-fill))
                 (overlays-in (max (point-min) (1- (point-max))) (point-max)))))
 
+;; Emacs reports the end of the buffer to be after the fill, so the fill is
+;; hidden while point is there.  Fontification moves point; redisplay does not,
+;; so the display property checks it.
+(defconst markdown-ts-appear--fence-fill-display
+  '((when (not (eobp)) space :align-to right)
+    (when (eobp) . ""))
+  "Display property of the fill after a code fence.")
+
 (defun markdown-ts-appear--update-fence-fills ()
-  "Show the fill of the last line unless that line is folded."
+  "Redraw the fill of the last line, or hide it if that line is folded."
   (dolist (overlay (markdown-ts-appear--fence-fills))
     (overlay-put overlay 'after-string
                  (unless (outline-invisible-p (overlay-start overlay))
-                   (overlay-get overlay 'markdown-ts-appear--fence-fill)))))
+                   ;; Only a new string makes redisplay draw the line again.
+                   (copy-sequence
+                    (overlay-get overlay 'markdown-ts-appear--fence-fill))))))
+
+(defun markdown-ts-appear--fence-fill-post-command ()
+  "Redraw the fill when point reaches or leaves the end of the buffer.
+Remove this function from `post-command-hook' when there is no fill."
+  (if-let* ((overlay (car (markdown-ts-appear--fence-fills))))
+      (let ((position (if (eobp) 'end 'before)))
+        (unless (eq position (overlay-get overlay 'markdown-ts-appear--fence-fill-point))
+          (overlay-put overlay 'markdown-ts-appear--fence-fill-point position)
+          (markdown-ts-appear--update-fence-fills)))
+    (remove-hook 'post-command-hook #'markdown-ts-appear--fence-fill-post-command t)))
 
 (defun markdown-ts-appear--fill-last-line (face)
   "Extend the background of FACE from the end of the buffer to the window edge."
   (mapc #'delete-overlay (markdown-ts-appear--fence-fills))
   (let ((overlay (make-overlay (1- (point-max)) (point-max) nil t nil)))
-    ;; The `cursor' property keeps the cursor next to the fence.
     (overlay-put overlay 'markdown-ts-appear--fence-fill
-                 (propertize " " 'face face 'cursor t
-                             'display '(space :align-to right)))
+                 (propertize " " 'face face
+                             'display markdown-ts-appear--fence-fill-display))
     (overlay-put overlay 'evaporate t)
-    (markdown-ts-appear--update-fence-fills)))
-
-(defun markdown-ts-appear--line-move-visual (function &rest args)
-  "Call FUNCTION with ARGS, ignoring the fill at point for the goal column.
-Emacs reports the end of the buffer to be after the fill."
-  (if-let* (((eobp))
-            ((markdown-ts-appear--active-p))
-            (fills (markdown-ts-appear--fence-fills)))
-      (unwind-protect
-          (progn
-            (dolist (overlay fills) (overlay-put overlay 'after-string nil))
-            (apply function args))
-        (markdown-ts-appear--update-fence-fills))
-    (apply function args)))
+    (markdown-ts-appear--update-fence-fills)
+    (add-hook 'post-command-hook #'markdown-ts-appear--fence-fill-post-command nil t)))
 
 (defun markdown-ts-appear--fontify-delimiter
     (function node override start limit &rest rest)
@@ -1666,6 +1673,7 @@ delete views whose window is no longer listed.  A nil window means all windows."
     (treesit-parser-remove-notifier
      treesit-primary-parser #'markdown-ts-appear--structure-notifier))
   (markdown-ts-appear--remove-outline-hook #'markdown-ts-appear--update-fence-fills)
+  (remove-hook 'post-command-hook #'markdown-ts-appear--fence-fill-post-command t)
   (remove-hook 'change-major-mode-hook
                #'markdown-ts-appear--buffer-teardown t)
   (remove-hook 'kill-buffer-hook
